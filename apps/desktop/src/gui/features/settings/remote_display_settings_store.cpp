@@ -18,6 +18,7 @@ bool RemoteDisplaySettingsStore::Load(const std::filesystem::path &path) {
   resolutions_.clear();
   video_.clear();
   toolbars_.clear();
+  super_screens_.clear();
   try {
     if (!std::filesystem::exists(path_)) return true;
     if (std::filesystem::file_size(path_) > kMaxStoreBytes) return false;
@@ -56,6 +57,24 @@ bool RemoteDisplaySettingsStore::Load(const std::filesystem::path &path) {
         read("microphone", saved.microphone);
         read("fullscreen", saved.fullscreen);
         read("lock_remote", saved.lock_remote);
+        read("follow_controller_resolution", saved.follow_controller_resolution);
+      }
+    }
+    const auto ss = json.find("super_screen");
+    if (ss != json.end() && ss->is_object()) {
+      for (const auto &[device, value] : ss->items()) {
+        if (device.empty() || !value.is_object()) continue;
+        SuperScreenPreference pref;
+        pref.turn_off_physical_displays =
+            value.value("turn_off_physical_displays", true);
+        pref.width = value.value("width", 2560);
+        pref.height = value.value("height", 1440);
+        pref.refresh_rate = value.value("refresh_rate", 144);
+        pref.sync_capture_fps = value.value("sync_capture_fps", true);
+        if (ValidSuperScreenResolution(pref.width, pref.height) &&
+            ValidSuperScreenRefreshRate(pref.refresh_rate)) {
+          super_screens_.emplace(device, pref);
+        }
       }
     }
     return true;
@@ -90,7 +109,7 @@ bool RemoteDisplaySettingsStore::RememberResolution(
       preferences.erase(preferences.begin());
     preferences.push_back(preference);
   }
-  if (!Save(updated, video_, toolbars_)) return false;
+  if (!Save(updated, video_, toolbars_, super_screens_)) return false;
   resolutions_ = std::move(updated);
   return true;
 }
@@ -113,7 +132,7 @@ bool RemoteDisplaySettingsStore::RememberVideoSettings(
       it->second.preference == settings.preference) return true;
   auto updated = video_;
   updated[device] = {settings.quality, settings.frame_rate, settings.preference};
-  if (!Save(resolutions_, updated, toolbars_)) return false;
+  if (!Save(resolutions_, updated, toolbars_, super_screens_)) return false;
   video_ = std::move(updated);
   return true;
 }
@@ -134,14 +153,41 @@ bool RemoteDisplaySettingsStore::RememberToolbarSetting(
   if (it != toolbars_.end() && it->second.*setting == enabled) return true;
   auto updated = toolbars_;
   updated[device].*setting = enabled;
-  if (!Save(resolutions_, video_, updated)) return false;
+  if (!Save(resolutions_, video_, updated, super_screens_)) return false;
   toolbars_ = std::move(updated);
   return true;
 }
 
-bool RemoteDisplaySettingsStore::Save(const Resolutions &resolutions,
-                                      const VideoPreferences &video,
-                                      const Toolbars &toolbars) const {
+std::optional<RemoteDisplaySettingsStore::SuperScreenPreference>
+RemoteDisplaySettingsStore::GetSuperScreenPreference(
+    const std::string &device) const {
+  std::lock_guard lock(mutex_);
+  const auto it = super_screens_.find(device);
+  if (it == super_screens_.end()) return {};
+  return it->second;
+}
+
+bool RemoteDisplaySettingsStore::RememberSuperScreenPreference(
+    const std::string &device, const SuperScreenPreference &preference) {
+  if (device.empty() ||
+      !ValidSuperScreenResolution(preference.width, preference.height) ||
+      !ValidSuperScreenRefreshRate(preference.refresh_rate)) {
+    return false;
+  }
+  std::lock_guard lock(mutex_);
+  const auto it = super_screens_.find(device);
+  if (it != super_screens_.end() && it->second == preference) return true;
+  auto updated = super_screens_;
+  updated[device] = preference;
+  if (!Save(resolutions_, video_, toolbars_, updated)) return false;
+  super_screens_ = std::move(updated);
+  return true;
+}
+
+bool RemoteDisplaySettingsStore::Save(
+    const Resolutions &resolutions, const VideoPreferences &video,
+    const Toolbars &toolbars,
+    const SuperScreenPreferences &super_screens) const {
   if (path_.empty()) return false;
   try {
     nlohmann::json json{{"version", 1}, {"devices", nlohmann::json::object()}};
@@ -153,7 +199,16 @@ bool RemoteDisplaySettingsStore::Save(const Resolutions &resolutions,
       json["toolbar"][id] = {{"privacy_screen", saved.privacy_screen},
                              {"audio", saved.audio}, {"microphone", saved.microphone},
                              {"fullscreen", saved.fullscreen},
-                             {"lock_remote", saved.lock_remote}};
+                             {"lock_remote", saved.lock_remote},
+                             {"follow_controller_resolution",
+                              saved.follow_controller_resolution}};
+    for (const auto &[id, pref] : super_screens)
+      json["super_screen"][id] = {
+          {"turn_off_physical_displays", pref.turn_off_physical_displays},
+          {"width", pref.width},
+          {"height", pref.height},
+          {"refresh_rate", pref.refresh_rate},
+          {"sync_capture_fps", pref.sync_capture_fps}};
     const auto text = json.dump(2);
     if (text.size() > kMaxStoreBytes) return false;
     private_file::EnsureDirectory(path_.parent_path());

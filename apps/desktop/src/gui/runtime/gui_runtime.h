@@ -54,6 +54,7 @@ namespace crossdesk::unlock { struct HostExchange; }
 #include "platform/windows/input/locked_mouse_motion.h"
 #include "runtime/host_ip_policy.h"
 #include "runtime/local_host_status.h"
+#include "platform/windows/super_screen/super_screen_guard_win.h"
 #endif
 
 namespace crossdesk {
@@ -226,6 +227,13 @@ class GuiRuntime : protected gui_detail::GuiState {
   void ProcessAutomationRequests();
   void HandlePrivacy();
   void SyncPrivacyScreenSettings();
+  void QuerySuperScreenCapabilities(bool* supported,
+                                    bool* high_refresh_supported) const;
+  SuperScreenStatus SnapshotSuperScreenStatus() const;
+  void QueueSuperScreenCommand(const std::string& remote_id,
+                               const SuperScreenCommand& command);
+  void HandleSuperScreen();
+  void StopSuperScreen();
   void HandleScreenLock();
   bool PrivacyDisplaysOff() const;
   bool HasOtherLockControllers() const {  // Caller holds connection_status_mutex_.
@@ -553,6 +561,20 @@ class GuiRuntime : protected gui_detail::GuiState {
   bool privacy_settings_changed_ = false;
   uint32_t last_privacy_revision_ = 0;
   uint64_t last_privacy_status_tick_ = 0;
+  std::mutex super_screen_commands_mutex_;
+  std::deque<std::pair<std::string, SuperScreenCommand>> super_screen_commands_;
+#ifdef _WIN32
+  WindowsSuperScreenBackend super_screen_backend_;
+  std::wstring super_screen_replaced_device_;
+  int super_screen_requested_replace_index_ = -1;
+  mutable std::mutex super_screen_status_mutex_;
+  SuperScreenStatus super_screen_status_{};
+  uint32_t last_super_screen_revision_ = 0;
+  uint64_t last_super_screen_status_tick_ = 0;
+  bool super_screen_pending_announce_ = false;
+  std::optional<uint32_t> last_relayed_super_screen_revision_;
+  SuperScreenState last_relayed_super_screen_state_ = SuperScreenState::off;
+#endif
   ClipboardController clipboard_;
   SessionDeviceManager devices_;
   FileTransferManager transfers_;

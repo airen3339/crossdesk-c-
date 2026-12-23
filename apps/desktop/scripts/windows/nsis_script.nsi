@@ -167,6 +167,8 @@ Section "MainSection"
     ${EndIf}
 
 closeApp:
+    IfFileExists "$INSTDIR\CrossDesk.exe" 0 +2
+        ExecWait '"$INSTDIR\CrossDesk.exe" --stop-super-screen-guard' $0
     nsProcess::_KillProcess "$1"
     Pop $R0
     Sleep 500
@@ -202,6 +204,7 @@ installApp:
     File "${APP_BUILD_DIR}\crossdesk_privacy_window.dll"
     File /x crossdesk_unlock.dll /x crossdesk_privacy_window.dll /x slint_cpp.dll "${APP_BUILD_DIR}\*.dll"
     File /r "${APP_BUILD_DIR}\usbmmidd_v2"
+    File /r "${APP_BUILD_DIR}\mttvdd"
     File "${APP_BUILD_DIR}\VBCABLE_Driver_Pack46.zip"
     ClearErrors
     WriteUninstaller "$PLUGINSDIR\payload\uninstall.exe"
@@ -334,6 +337,8 @@ Section "Uninstall"
     ${EndIf}
 
 closeApp:
+    IfFileExists "$INSTDIR\CrossDesk.exe" 0 +2
+        ExecWait '"$INSTDIR\CrossDesk.exe" --stop-super-screen-guard' $0
     nsProcess::_KillProcess "$1"
     Pop $R0
     Sleep 500
@@ -383,6 +388,13 @@ uninstallApp:
         ${EndIf}
     ${EndIf}
     Call un.RemoveUsbmmiddDriver
+    DetailPrint "正在清理超级屏虚拟显示驱动（如由 CrossDesk 安装）"
+    ClearErrors
+    ExecWait '"$INSTDIR\CrossDesk.exe" --uninstall-super-screen-driver' $0
+    ${If} ${Errors}
+    ${OrIf} $0 != 0
+        DetailPrint "超级屏驱动清理返回 $0（如仍存在可在设备管理器手动移除）。"
+    ${EndIf}
 
     ; Delete main executable and uninstaller
     Delete "$INSTDIR\CrossDesk.exe"
@@ -511,6 +523,15 @@ FunctionEnd
 Function PrepareBundledDrivers
     StrCpy $DriverSetupResult 0
     !insertmacro PrepareDriver "Amyuni usbmmidd" "--install-display-driver"
+    DetailPrint "正在准备高刷虚拟显示驱动（超级屏）"
+    ClearErrors
+    ExecWait '"$INSTDIR\CrossDesk.exe" --install-super-screen-driver' $0
+    ${If} ${Errors}
+    ${OrIf} $0 != 0
+        DetailPrint "高刷虚拟显示驱动准备返回 $0，运行时将按需自动重试或使用标准兼容驱动。"
+    ${Else}
+        DetailPrint "高刷虚拟显示驱动已就绪。"
+    ${EndIf}
     !insertmacro PrepareDriver "VB-CABLE" "--install-audio-driver"
 FunctionEnd
 
